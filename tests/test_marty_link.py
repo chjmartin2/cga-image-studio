@@ -8,7 +8,7 @@ import marty_link as m
 
 
 class MartyLinkTests(unittest.TestCase):
-    def test_project_link_relocates_archive_but_preserves_custom_install(self):
+    def test_source_uses_canonical_install_and_frozen_app_preserves_custom_link(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             local = {'executable': 'current/martypc.exe', 'config': 'current/cga.toml'}
@@ -21,10 +21,15 @@ class MartyLinkTests(unittest.TestCase):
                 self.assertEqual((root/'marty-link.json').read_bytes(), before)
                 custom = {'executable': 'D:/custom/martypc.exe', 'config': 'D:/custom/main.toml'}
                 m.save_link(custom)
-                with patch.object(m, 'validate_link', return_value=custom) as validate:
+                with patch.object(m, 'validate_link') as validate:
+                    self.assertEqual(m.resolve_link(), local)
+                    validate.assert_not_called()
+                with patch.object(m.sys, 'frozen', True, create=True), \
+                        patch.object(m, 'validate_link', return_value=custom) as validate:
                     self.assertEqual(m.resolve_link(), custom)
                     validate.assert_called_once_with(**custom)
-                with patch.object(m, 'project_link', side_effect=ValueError('Broken local ROMs')) as discover, \
+                with patch.object(m.sys, 'frozen', True, create=True), \
+                        patch.object(m, 'project_link', side_effect=ValueError('Broken local ROMs')) as discover, \
                         patch.object(m, 'validate_link', return_value=custom):
                     self.assertEqual(m.resolve_link(), custom)
                     discover.assert_not_called()
@@ -40,6 +45,10 @@ config_overlays = [
   "other_device",
 ]
 turbo = true
+pit_phase = 9
+randomize_pit_phase = true
+randomize_cga_phase = true
+cga_phase = 15
 [emulator]
 paths = [
   { resource = "rom", path = "$basedir$/roms", recurse = true },
@@ -55,16 +64,37 @@ composite = false
         self.assertEqual(data['machine']['config_overlays'], ['floppy_360k:1', 'other_device', 'floppy_720k:0'])
         self.assertFalse(data['machine']['turbo'])
         self.assertFalse(data['machine']['patch_roms'])
+        self.assertEqual(data['machine']['pit_phase'], 0)
+        self.assertEqual(data['machine']['cga_phase'], 0)
+        self.assertFalse(data['machine']['randomize_pit_phase'])
+        self.assertFalse(data['machine']['randomize_cga_phase'])
         self.assertTrue(data['machine']['cpu']['wait_states'])
         self.assertTrue(data['machine']['cpu']['dram_refresh_simulation'])
         self.assertFalse(data['emulator']['title_hacks'])
         self.assertEqual(data['emulator']['paths'][0]['path'], (Path.cwd()/'roms').as_posix())
         self.assertEqual(data['emulator']['paths'][1]['path'], (Path.cwd()/'runtime/screenshot').as_posix())
 
-    def test_missing_local_install_returns_none_and_invalid_saved_link_is_reported(self):
+    def test_source_never_falls_back_when_canonical_install_is_missing_or_broken(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            with patch.object(m, 'settings_dir', return_value=root), patch.object(m, 'project_link', return_value=None):
+            with patch.object(m, 'settings_dir', return_value=root), \
+                    patch.object(m, 'project_link', return_value=None), \
+                    patch.object(m, 'validate_link') as validate:
+                m.save_link({'executable': 'old/martypc.exe', 'config': 'old/main.toml'})
+                with self.assertRaisesRegex(ValueError, 'external/martypc only'):
+                    m.resolve_link()
+                validate.assert_not_called()
+                with patch.object(m, 'project_link', side_effect=ValueError('Broken canonical ROMs')):
+                    with self.assertRaisesRegex(ValueError, 'Broken canonical ROMs'):
+                        m.resolve_link()
+                validate.assert_not_called()
+
+    def test_frozen_app_missing_link_returns_none_and_invalid_saved_link_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(m.sys, 'frozen', True, create=True), \
+                    patch.object(m, 'settings_dir', return_value=root), \
+                    patch.object(m, 'project_link', return_value=None):
                 self.assertIsNone(m.resolve_link())
                 (root/'marty-link.json').write_text('{invalid')
                 with self.assertRaises(ValueError):
@@ -127,6 +157,7 @@ composite = false
                 m.save_link(link)
                 self.assertEqual(m.load_link(), link)
                 _, log = m.launch(link, disk, True)
+                self.assertEqual(popen.call_args.args[0][0:2], [str(exe.resolve()), '--config_file'])
                 generated = Path(popen.call_args.args[0][2])
                 data = tomllib.loads(generated.read_text())
                 runtime = Path(data['emulator']['media']['floppy'][0]['filename'])

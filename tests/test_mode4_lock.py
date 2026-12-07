@@ -1,6 +1,7 @@
 """Check image ownership and byte-exact export for the acquired mode-4 backend."""
 
 import copy
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -79,9 +80,35 @@ class Mode4LockTests(unittest.TestCase):
     def test_declared_row_padding_matches_actual_instruction_bytes(self):
         payload = (ROOT / "assets/mode4_lock/template.bin").read_bytes()
         meta = lock.descriptor(payload)
-        row_bytes = meta["line_nops"] + 8 * 3
+        # A row now includes a count-1 refresh burst and a CGA read. Decode
+        # instruction boundaries so immediate values cannot masquerade as NOPs.
+        row_bytes = meta["line_nops"] + 8 * 3 + 2 + 5 * 2 + 1
         firsts = meta["palette_offsets"][::8]
         self.assertEqual({b - a for a, b in zip(firsts, firsts[1:])}, {row_bytes})
+        for start, end in zip(firsts, firsts[1:]):
+            row = payload[start - 1:end - 1]
+            position = nops = palette_writes = refresh_writes = reads = 0
+            while position < len(row):
+                op = row[position]
+                if op == 0x90:
+                    nops += 1
+                    position += 1
+                elif op == 0xB0:
+                    position += 2
+                elif op == 0xEE:
+                    palette_writes += 1
+                    position += 1
+                elif op == 0xE6:
+                    self.assertEqual(row[position + 1], 0x41)
+                    refresh_writes += 1
+                    position += 2
+                elif op == 0xAC:
+                    reads += 1
+                    position += 1
+                else:
+                    self.fail(f"Unexpected row opcode {op:02X}")
+            self.assertEqual((nops, palette_writes, refresh_writes, reads),
+                             (meta["line_nops"], 8, 5, 1))
 
     def test_default_assembly_rebuild_matches_packaged_template(self):
         from test_asm_export import find_nasm
@@ -102,6 +129,21 @@ class Mode4LockTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(output.read_bytes(), (ROOT / "assets/mode4_lock/template.bin").read_bytes())
+
+    def test_author_normalizer_is_preserved_and_returns_to_mode4_setup(self):
+        # The published CRTC normalization step fixes DOS launch-dependent
+        # horizontal shifts. Keep its bytes intact without executing the later
+        # Lake interrupt startup, which leaves refresh stopped much longer.
+        for name in ("template.bin", "staggered/template.bin"):
+            with self.subTest(template=name):
+                payload = (ROOT / "assets/mode4_lock" / name).read_bytes()
+                prefix = payload[0x4700:0x47E1]
+                self.assertEqual(prefix, payload[0x82:0x163])
+                self.assertEqual(hashlib.sha256(prefix).hexdigest(),
+                                 "764759fc5820d90f04d12afcc21065d1845615d7ef747c1d75bdff6ebc5b8403")
+                self.assertEqual(payload[0x47E1], 0xE9)
+                displacement = int.from_bytes(payload[0x47E2:0x47E4], "little", signed=True)
+                self.assertEqual((0x48E4 + displacement) & 0xFFFF, 0x0400)
 
     # These two tests validate serialization, not native raster timing. The
     # separate withdrawal test must keep exercising the real export guard.

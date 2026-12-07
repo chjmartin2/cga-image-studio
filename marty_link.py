@@ -67,8 +67,15 @@ def project_link(root=None):
 
 
 def resolve_link():
-    """Use a linked installation, relocating this project's pre-migration link."""
-    root = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+    """Use the canonical source build, or a standalone app's explicit link."""
+    frozen = getattr(sys, 'frozen', False)
+    root = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent
+    if not frozen:
+        local = project_link(root)
+        if local is None:
+            raise ValueError('This source checkout uses external/martypc only. '
+                             'Build its canonical installation; see docs/MARTYPC_BUILD.md.')
+        return local
     path = settings_dir()/'marty-link.json'
     saved = json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
     suffixes = {'executable': 'external/martypc/target/release/martypc.exe',
@@ -164,7 +171,9 @@ def launch_config(text, disk, composite, floppy_type=None, resource_root=None, r
         overlays.append(f'floppy_{floppy_type}:0')
         section('machine', {'config_overlays': json.dumps(overlays)})
         # Generated raster programs require the normal 8088 bus/timer model.
-        section('machine', {'turbo': 'false', 'pit_phase': '0', 'patch_roms': 'false'})
+        section('machine', {'turbo': 'false', 'pit_phase': '0', 'patch_roms': 'false',
+                            'randomize_pit_phase': 'false', 'randomize_cga_phase': 'false',
+                            'cga_phase': '0'})
         section('machine.cpu', {'dram_refresh_simulation': 'true', 'wait_states': 'true'}, required=False)
         section('emulator', {'title_hacks': 'false'})
     parsed = tomllib.loads(text)
@@ -190,6 +199,6 @@ def launch(link, disk, composite, *, run_root=None):
                                       run_dir=run), encoding='utf-8')
     log = run/'launch.log'
     with log.open('wb') as output:
-        process = subprocess.Popen([link['executable'], '--configfile', str(generated)],
+        process = subprocess.Popen([link['executable'], '--config_file', str(generated)],
             cwd=run, stdout=output, stderr=subprocess.STDOUT)
     return process, log

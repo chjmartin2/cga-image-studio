@@ -9,13 +9,31 @@
   "image_palette_writes_per_row": 1,
   "black_border_writes_per_row": 1,
   "physical_hardware_validated": false,
-  "status": "Experimental edge timing: see the recorded renderer/phase limitations",
-  "direct_load_exact_pixel_clock_phases": [
-    0,
-    1,
-    2
-  ],
+  "status": "Experimental: exact edge timing fails on the current locally corrected MartyPC core",
+  "direct_load_exact_pixel_clock_phases": [],
   "exact_default_renderer": false,
   "exact_dos_reentry": false,
-  "validation": "docs/N1_BORDER.md"
+  "validation": "docs/N1_BORDER.md",
+  "historical_validation": {
+    "direct_load_exact_pixel_clock_phases": [
+      0,
+      1,
+      2
+    ],
+    "report": "artifacts/border-validation/acceptance/report.json",
+    "scope": "Historical core only; superseded for the current local core by current_validation"
+  },
+  "current_validation": {
+    "date": "2026-10-20",
+    "status": "failed",
+    "cases": 15,
+    "failed_cases": 15,
+    "visible_frames": 900,
+    "marty_revision": "cfc9e35ce4a8c92d9f5ac1782037cc141677b3bf",
+    "local_core_patch_sha256": "25444dc7c9ad756701606d01576d6ebf9a557ea5b22d635cc3a5e2824ae315c2",
+    "local_report": "artifacts/mode-switch-sync/final-n1-regression/results/report.json",
+    "unpatched_comparison": "artifacts/mode-switch-sync/final-n1-regression/upstream-rebuild/result.json",
+    "production_template_changed": false,
+    "physical_hardware_validated": false
+  }
 }
