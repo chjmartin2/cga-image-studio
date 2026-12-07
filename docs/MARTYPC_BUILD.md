@@ -1,138 +1,205 @@
-# Local MartyPC source build
+﻿# Local MartyPC source build
 
-This project has a separate checkout of [MartyPC](https://github.com/dbalsom/martypc) under `external/martypc`. The existing Desktop installation is independent of this build.
+The only active MartyPC source is `external/martypc`. Desktop launchers and
+headless validators use this checkout. Earlier installations, research cores,
+and diagnostic binaries are preserved as archives and are not current test
+runners.
+
+## Current upstream source
+
+The October 20, 2026 update uses upstream branch `0.5.0/new_vx0`, commit
+[`cfc9e35ce4a8c92d9f5ac1782037cc141677b3bf`](https://github.com/dbalsom/martypc/commit/cfc9e35ce4a8c92d9f5ac1782037cc141677b3bf),
+dated October 15, 2026. The package version remains **0.5.0**, so the displayed
+version alone cannot distinguish this build from older source builds.
+
+The active build now includes **local experimental IBM5160/CGA timing
+corrections** on that revision. It is not an official release or an unmodified
+upstream build. The corrections account for pending CGA clocks in memory waits,
+the captured long CGA wait phase, one-shot PIT refresh edges, and completion of
+already accepted DMA requests. Their scope is the stock Intel 8088/divisor-3
+configuration; other CPUs, turbo and runtime clock changes are unqualified.
+
+The local corrections also expose a regression in Studio's separate N1/Repeat
+**Keep Border Black** timing. Its prior exact pixel-clock phases no longer pass.
+The original N1 template is preserved; see [current N1 results](N1_BORDER.md).
+The passing eight-write tests do not establish compatibility for that path.
+
+The exact eight changed core files, original/patched hashes and review are
+preserved locally in `artifacts/mode-switch-sync/marty-local-cga-patch/`.
+Patch SHA256:
+`25444dc7c9ad756701606d01576d6ebf9a557ea5b22d635cc3a5e2824ae315c2`.
+The previous executable and source files are preserved under
+`Old Storage/local-work/martypc-before-local-cga-fix-2026-10-20/`.
+No patch was submitted upstream.
+
+This upstream archive's lock contained an absent `xtask` package and its unused
+dependencies. Cargo pruned those entries during installation; no retained
+dependency version, checksum, or Git revision changed. Both the original
+upstream lock and resolved lock are preserved in the installation evidence.
+Subsequent desktop builds use the resolved lock with `--locked`.
+
+`external/martypc/INSTALLATION.json` records the installed upstream source and
+its local provenance. Each build script also writes a `*.build.json` beside
+its executable, recording the executable hash, source revision, core and
+observer input hashes, dependency lock, and Rust version. Timing reports from
+older commits remain historical evidence; installing a newer build does not
+revalidate those reports.
 
 ## Build and launch
 
-From the CGA Studio project directory, run:
+From the project directory:
 
 ```powershell
 cmd /c tools\build_martypc.cmd
 cmd /c tools\launchers\run_martypc_latest.cmd
 ```
 
-The build script initializes the installed Visual Studio C++ toolchain and runs:
+The desktop build initializes Visual Studio's C++ toolchain and runs:
 
 ```text
-cargo build --locked --release -p martypc_eframe --bin martypc
+cargo build --locked --release -p martypc_eframe --bin martypc --features devtools
 ```
 
-Double-click **`tools/launchers/run_martypc_latest.cmd`**, or use the command
-above. Locally created **`MartyPC Latest.lnk`** shortcuts may also be available.
-The shortcut uses an absolute configuration path and sets the working folder
-to `install`.
+`devtools` enables the upstream diagnostic UI, including video stepping.
+The separate, recorded local core changes provide the timing corrections.
 
-The executable is `external/martypc/target/release/martypc.exe`. Running that raw
-EXE directly from its build folder produces a missing-configuration error because
-its configuration and ROMs are under `install`. The CMD launcher changes to that
-directory, supplies the absolute path to `martypc-cga.toml`, and forwards arguments.
+The script reads the actual Git HEAD and supplies it through `built`'s
+supported process-local metadata overrides, including `GIT_DIRTY=true` when
+tracked files differ, so the upstream base and local modifications are not
+confused. Build records include hashes of every modified tracked source file.
 
-To recreate the shortcuts after moving the project or rebuilding in a new location:
+The executable is `external/martypc/target/release/martypc.exe`. The launcher
+sets its working directory to `external/martypc/install` and supplies the
+absolute path of `martypc-cga.toml`; running the EXE directly from `target`
+can fail to find its configuration. This upstream revision's CLI uses
+`--config_file` for that path. Locally generated shortcuts use the same
+launcher. To recreate them after moving the project:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/create_martypc_shortcuts.ps1
 ```
 
-For a build log in PowerShell:
+For a build log:
 
 ```powershell
 cmd /c tools\build_martypc.cmd *> external\marty-toolchain\build-release.log
 $LASTEXITCODE
 ```
 
-## Version and toolchain
+## Headless validation
 
-The source checked on September 14, 2026 is upstream `main`, commit [`05c0d088e84ad6bbfac9b3f0d051e7eadefd9f44`](https://github.com/dbalsom/martypc/commit/05c0d088e84ad6bbfac9b3f0d051e7eadefd9f44), dated September 7, 2026. The workspace package version is **0.5.0**. This is a source build, not the older 0.4.1 release archive.
+Build the two canonical observers without starting a test:
 
-The checkout pins **Rust 1.92.0** in `rust-toolchain.toml`. This installation uses the `x86_64-pc-windows-msvc` host with the default desktop features. Upstream requests the WebAssembly standard-library target as well; rustup installs it even when the requested binary is native Windows.
+```powershell
+cmd /c tools\validate_imagelock.cmd --build-only
+cmd /c tools\validate_startlock.cmd --build-only
+```
 
-Tools and caches are local to this workspace:
+Their Cargo manifests reference `external/martypc/crates/lib/marty_core` and
+`marty_common`. They have separate targets under
+`external/research/imagelock-validation/target` and
+`external/research/startlock-validation/target`; do not share a target cache
+with another copy of the core. The wrappers seed their dependency locks from
+the current upstream lock and preserve any previous lock when it changes.
+The offline build uses the local dependency cache populated by the desktop
+build.
+
+`validate_imagelock` can compare the complete RGBI framebuffer with an expected
+image. `validate_startlock` observes the start-line marker. Both explicitly
+enable CPU wait states and check that DRAM refresh is active. PIT phases are
+master-clock offsets **0 through 11**, without silent masking.
+
+For a COM with an IMGLK001 descriptor, a timing capture can be requested as:
+
+```powershell
+cmd /c tools\validate_imagelock.cmd files\REGLOCK.COM 0 45000000 artifacts\current-marty-capture auto --clocking-mode dynamic
+```
+
+This is a capture, not proof of correct output. Supply the expected 320 by 200
+RGBI index file after `auto` when comparing actual image pixels. Record the
+chosen clock mode: the upstream Cycle and Dynamic renderers can produce
+different mid-scanline palette observations. The wrapper defaults to Dynamic;
+`--clocking-mode cycle` selects the actual Cycle renderer explicitly.
+`--cga-phase 0` selects the CGA startup offset; values 0 through 15 are accepted.
+Use `--no-debug-video` for ordinary framebuffer comparisons without diagnostic
+video markings.
+
+The release gate tests all twelve PIT startup offsets by default. For a short
+representative run with registration patterns and a photograph:
+
+```powershell
+.venv\Scripts\python.exe tools\validate_mode4_release.py --quick --pit-phases 0 3 6 9 --directory artifacts\current-mode4-gate
+```
+
+Add `--staggered` for the staggered template. Use `--cga-phases` to specify
+additional CGA offsets. The gate records its clock settings and build
+provenance, continues independent cases after a pixel failure, writes
+`validation.json`, and exits nonzero if any case fails. CPU waits, active
+refresh, sustained frames, exact RGBI pixels, row/frame periods and five/four
+DMA-controller transfers per row are required. Full CPU/controller arbitration
+and refresh retention use separate diagnostic traces; the per-row counter check
+alone does not establish physical RAM retention.
+
+The Python export validators require a current build record and refuse an
+executable whose source or recorded hash has changed. A manual check is:
+
+```powershell
+.venv\Scripts\python.exe tools\marty_build_provenance.py check imagelock
+```
+
+The detailed VRAM observer source from the earlier investigation remains
+preserved with its captures. Before reusing it, rebuild it against the active
+`external/martypc` checkout in a separate target and record the new provenance.
+Do not run its archived executable or silently substitute a different core.
+
+## Configuration and prerequisites
+
+The project configuration is `external/martypc/install/martypc-cga.toml`, with
+machine definition `install/configs/machines/cga_studio_5160.toml`. Preserve
+these local files, ROM resources, and runtime disk images when updating the
+upstream checkout.
+
+The intended test machine is a non-turbo IBM 5160 with 640 KiB, CGA, CPU wait
+states and simulated DRAM refresh enabled, RGBI output, and 360 KiB drives.
+The local GLaBIOS XT 0.2.6 ROM makes startup convenient; it is not the original
+IBM ROM. Use disposable runtime copies for writable mounted disks.
 
 | Component | Location |
 | --- | --- |
+| Project Python | `.venv/Scripts/python.exe` |
 | Rustup proxies and Cargo cache | `external/marty-toolchain/cargo` |
 | Rust toolchains | `external/marty-toolchain/rustup` |
-| libclang 18.1.1 | `external/marty-toolchain/clang/clang/native/libclang.dll` |
-| Visual Studio Build Tools | Discovered with Microsoft's `vswhere.exe` |
-| Release output | `external/martypc/target/release` |
+| libclang | `external/marty-toolchain/clang/clang/native/libclang.dll` |
+| Visual Studio C++ Build Tools | Discovered using Microsoft's `vswhere.exe` |
+| Desktop release output | `external/martypc/target/release` |
 
-The script sets `CARGO_HOME`, `RUSTUP_HOME`, and `LIBCLANG_PATH` for its process only. It does not require changing the user's permanent `PATH`. libclang is used by the OPL dependency's binding generator. The upstream MSVC configuration requests an 8 MiB stack.
+Build scripts set process-local environment variables. They do not modify the
+permanent PATH. Rustup follows the active source's `rust-toolchain.toml` for
+the desktop build. The external source, toolchain, and generated captures are
+ignored by CGA Image Studio's Git repository.
 
-The source tree and isolated toolchain are ignored by CGA Studio's Git repository; the build script and this guide are project files. Preserve the local configuration files when replacing the external checkout.
+## Subsequent updates
 
-## CGA baseline
+Inspect local changes, obtain the intended upstream revision, preserve the
+previous installation, and rebuild the desktop and validators together.
+Do not run `cargo update` merely to update MartyPC: the desktop uses
+`--locked` to retain the upstream-selected dependencies. Refresh
+`INSTALLATION.json` and inspect the new `*.build.json` records. Retain old
+builds as archives, without routing active launchers to them.
 
-The launcher's configuration is `external/martypc/install/martypc-cga.toml`. It uses the separate machine definition `install/configs/machines/cga_studio_5160.toml`:
+A successful compilation or startup smoke check establishes that the emulator
+runs. Raster geometry still needs explicit phase and framebuffer checks, and
+emulator results require separate comparison with physical CGA hardware.
 
-| Setting | Value |
-| --- | --- |
-| Machine | IBM 5160, 640 KiB, non-turbo 4.77 MHz |
-| BIOS | Bundled GLaBIOS XT 0.2.6, unique alias `glabios_xt_0.2.6` |
-| Video | CGA with monitor emulation enabled |
-| PIT phase | 0 initially |
-| CPU wait states | Enabled |
-| DRAM DMA refresh simulation | Enabled |
-| Display | RGBI, integer scaling, nearest filtering, Accurate aperture |
-| CRT effects / aspect correction | Disabled |
-| Disk drives | Two 360 KiB drives, strict image compatibility |
-| Boot disk | Verified STARTLCK runtime copy, `install/media/floppies/startlock_phase0_runtime.dsk` |
+On October 20, 2026, both canonical headless validators compiled against
+`cfc9e35c` using Rust 1.92.0, passed their build-provenance checks, and completed
+BIOS startup and COM injection without emulator errors. The smoke ran zero
+COM execution cycles and made no raster-timing claim. Logs are preserved under
+`artifacts/marty-current-build-smoke/`.
 
-For the active start-line experiment, the general launcher now boots a runtime
-copy of `files/STARTLCK.DSK`, which contains and automatically runs `STARTLCK.COM`.
-The earlier plain-DOS configuration is preserved as
-`install/martypc-cga-dos-only.toml`; its disk is unchanged. The demo launcher
-verifies that the selected disk contains the current COM before starting MartyPC.
-The `files` directory is also added as a floppy-resource path for the disk browser.
-The bundled GLaBIOS is convenient for testing; it does not make the machine's BIOS
-identical to the original IBM hardware.
-
-In this upstream commit, native automount uses a direct path relative to the working directory and sets the mounted disk writable. `write_protect_default = true` applies to the disk-loading UI, but is not applied by native automount. The separate runtime disk avoids using the project's master template as the mounted image. Use the emulator's disk write-protection control when required.
-
-MartyPC's emulated starting phase is deterministic. For timing investigation, close the process, change `machine.pit_phase` in `martypc-cga.toml` to 0, 1, 2, or 3, and launch a fresh process for each run. Record the phase, commit, exact COM/disk hash, and observed transition positions. A correct picture at phase 0 alone is insufficient evidence of a phase-independent acquisition method. Emulator results also need comparison with physical CGA hardware.
-
-## Get subsequent updates
-
-Check the source tree before updating, then fast-forward `main` and rebuild:
-
-```powershell
-git -C external/martypc status --short
-git -C external/martypc fetch origin main
-git -C external/martypc merge --ff-only origin/main
-cmd /c tools\build_martypc.cmd
-```
-
-The custom machine definition may appear as an untracked file; it belongs to this local test setup. Resolve any unexpected tracked changes before updating. `--ff-only` stops if the checkout has diverged. Do not run `cargo update` merely to obtain MartyPC changes: `--locked` intentionally builds the dependency versions selected by the upstream commit. A future commit may change the pinned Rust version or configuration schema; rustup follows the checkout's toolchain file.
-
-## Recreate the isolated prerequisites
-
-For a new workspace, first install Visual Studio's C++ Build Tools and Git. Follow the upstream [Windows build instructions](https://github.com/dbalsom/martypc/blob/05c0d088e84ad6bbfac9b3f0d051e7eadefd9f44/BUILDING.md). Clone upstream into `external/martypc`, then use the official Windows `rustup-init.exe` with these process environment variables:
-
-```powershell
-$martyToolDir = Join-Path (Get-Location).Path 'external/marty-toolchain'
-$env:CARGO_HOME = Join-Path $martyToolDir 'cargo'
-$env:RUSTUP_HOME = Join-Path $martyToolDir 'rustup'
-# Run the downloaded official rustup-init.exe with:
-# -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-msvc --default-toolchain 1.92.0
-```
-
-This workspace's libclang was installed using Python's `libclang==18.1.1` wheel into `external/marty-toolchain/clang`; an existing Visual Studio LLVM installation can also supply the DLL if the script's `LIBCLANG_PATH` is adjusted. Restore the custom configuration and machine file, or create them from upstream defaults using the baseline table above.
-
-## Validation record
-
-Checked September 14, 2026:
-
-- Locked release build passed with Rust 1.92.0 and MSVC. A clean build completed in 2 minutes 11 seconds; upstream compiler warnings remain.
-- `--help` and `--version` exited successfully; the binary reports `Version: 0.5.0`.
-- `--configfile martypc-cga.toml --machinescan` exited successfully and listed `cga_studio_5160` among 24 machine configurations.
-- `--configfile martypc-cga.toml --romscan --nosound` exited successfully and found a complete `glabios_xt_0.2.6` ROM set.
-- A 10-second startup probe initialized the custom machine, resolved its GLaBIOS image, initialized the GPU display pipeline, ran at a logged 4.7727 MHz, and successfully loaded the DOS disk into drive A:. The window closed normally. The source and runtime disk hashes still matched afterward. No CGA experiment was started.
-
-The executable is 32,181,248 bytes, SHA-256:
-
-```text
-0234E53512EE0D086DDB88C62A3CF44E05A5407712B3B9DE02B14190292C983F
-```
-
-Local logs are in `external/marty-toolchain/`: `build-release.log`, `marty-help.log`, `marty-version.log`, `marty-machinescan.log`, `marty-romscan.log`, and `marty-startup*.log`.
-
-These checks establish a working local source build and basic startup. They do not validate the project's raster timing on an IBM CGA card.
+Subsequent pixel checks on the unchanged revision found startup-dependent
+palette boundaries in both old eight-write templates. The new templates and
+locally corrected core are tested together; see
+`docs/research/mode4_vram_read_trial.md` for current results and limitations.
+The upstream desktop frontend masks configured PIT phase with `& 3`; the
+headless validator calls the clock API directly for all twelve offsets.

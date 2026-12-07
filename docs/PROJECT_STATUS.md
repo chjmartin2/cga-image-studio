@@ -1,5 +1,23 @@
 # Project Status
 
+2026-10-20 local Mode Switch repair: the source checkout's **8** and
+**8 staggered** exports now use reenigne's exact CPU/CGA/CRTC normalizer and the
+measured VRAM-synchronized refresh-burst kernel. Both modes pass 384 startup
+cases/54,912 exact frames, 192 load/entry combinations, and 40 real DOS launches
+with clean returns. Delaying the staggered PREP refresh pause also passes the
+tested conditional refresh bounds without changing visible timing. The MartyPC
+installation uses the latest checked upstream base `cfc9e35c` plus explicitly
+recorded local timing corrections; it is not an official patched release.
+Native desktop initialization and 33 focused application/export/UI tests pass.
+The separate N1/Repeat **Keep Border Black** routine regresses on the corrected
+core: all 15 image/border cases fail exact comparison. Its original bytes are
+retained, and its former exact-phase qualification is withdrawn for this build.
+See [N1 evidence and limits](N1_BORDER.md).
+Physical CGA qualification and exact periodic-refresh address accounting remain
+open. See [current evidence](research/mode4_vram_read_trial.md) and
+[how to run the new exports](IMAGELOCK.md). Published RC binaries and website
+have not been changed by this local repair.
+
 2026-10-20 release candidate **v1.0.0-rc.1** brings the current converter,
 standard RGB text controls, promoted 640x200 composite search, repeating
 scanline palettes, black-border export and MartyPC link into one release.

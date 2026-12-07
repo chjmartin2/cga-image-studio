@@ -129,10 +129,17 @@ The current 320x200 Mode Switch controls offer **1, 8 or 8 staggered writes per 
 The [staggered profile](docs/research/staggered_validation.md) has independent
 geometry and timing assets. Region widths vary slightly between alternating rows;
 the pattern is identical every frame and for every image.
-The corrected eight-write profile passes the wait-state-enabled MartyPC core
-acceptance suite, and the user confirmed the native MartyPC picture. See the
-[validation report](docs/research/eight_write_validation.md). Physical CGA
-hardware validation and the full studio feature audit remain outstanding.
+The October 20 local repair passes exact pixel tests for both profiles on the
+[locally corrected current MartyPC build](docs/MARTYPC_BUILD.md). See the
+[current validation report](docs/research/mode4_vram_read_trial.md).
+This repair is in the source checkout; previously downloaded release binaries
+and exported images retain their earlier timing. Restart the source application
+and reconvert before testing. Physical CGA hardware validation and the full
+studio feature audit remain outstanding.
+The separate single-palette/Repeat **Keep Border Black** routine has an
+unresolved edge-timing regression on this local emulator build; see
+[current N1 limitations](docs/N1_BORDER.md). Its former exact-phase results
+do not apply to this build.
 The 8-write GUI profile uses the acquired STARTLCK mode-4 timing implementation,
 with an independent leading-edge palette set during horizontal blanking. Both profiles support
 optional dither-aware palette optimization. The older 13-write dense profile
@@ -292,8 +299,10 @@ binary round trips cannot establish hardware timing or boot-to-boot stability.
 The [CGA timing research](docs/CGA_TIMING_RESEARCH.md) examines Reenigne's source,
 historical measurements, and a published physical bus capture. Stable beam
 synchronization is demonstrated in reference work; this project's eight-write
-export remains unvalidated on hardware. The next gate is a bounded palette-marker
-diagnostic across startup phases before further palette-density work.
+export remains unvalidated on hardware. The current local emulator passes the
+startup-phase, pixel and DOS-reentry gates recorded in the
+[validation report](docs/research/mode4_vram_read_trial.md); physical 5160
+testing remains outstanding.
 
 The [AREA 5150 disassembly](docs/research/area5150/README.md) recovers the released
 Lake initializer and matches its automatic acquisition to the physical capture.

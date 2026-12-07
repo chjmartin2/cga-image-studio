@@ -1,5 +1,34 @@
 # Keep Border Black for single-line and Repeat modes
 
+## Current local-core regression, October 20
+
+The separate N=1 **Keep Border Black** path currently fails exact image/border
+comparison on the locally corrected MartyPC build described in
+[MARTYPC_BUILD.md](MARTYPC_BUILD.md). Its previous pixel-clock phases 0/1/2
+qualification does **not** apply to this build. The original N1 template is
+preserved; none of the unsuccessful timing candidates was installed.
+
+All 15 current cases failed, covering 900 frames: standard, tweaked and mixed
+palettes at pixel-clock PIT phases 0/1/2/3 and default-renderer phase 0.
+Phases 0/1/2 and the default renderer each produced 814 mismatching image dots
+and 3,366 nonblack border dots in each fixture; pixel-clock phase 3 produced
+666 and 2,618 respectively. This also affects Repeat exports with the checkbox
+enabled. Unchecking it selects the separate original polled export path.
+
+A fresh, independently verified unpatched build of the same upstream
+`cfc9e35c` revision passed the identical standard phase-0 fixture for 71 frames.
+The first differing trace event is the local correction for elapsed PIT time:
+it starts refresh three CPU clocks earlier, changing overlap with palette
+writes and instruction fetch. The old N1 calibration relied on that later
+refresh. Tested N1 adjustments did not restore exact edges and row timing.
+This compatibility regression remains unresolved; the completed **8** and
+**8 staggered** gates do not qualify N1.
+
+Evidence is preserved in
+`artifacts/mode-switch-sync/final-n1-regression/`: `results/report.json`,
+`upstream-rebuild/`, and `COMPATIBILITY-WORK.md`. The following earlier results
+are historical comparisons, not current exact-pixel claims.
+
 ## Implemented behavior
 
 The old N=1 exporter did not receive the checkbox value. It loaded the next
@@ -24,12 +53,12 @@ new conversion. Unchecked uses the original polled N=1 builder. The eight-write
 mode retains its existing conversion constraint and template; rebuilding that
 template still matches its previously qualified SHA256.
 
-## Observed limits: exact-edge timing is not fully solved
+## Earlier observed limits: exact-edge timing was not fully solved
 
 This is an **experimental timed border path**, not a claim that every border
 pixel is black on every emulator or physical CGA card.
 
-- In controlled direct-COM-load tests of the unchanged MartyPC core's
+- In the earlier controlled direct-COM-load tests of the unchanged MartyPC core's
   **pixel-clock renderer**, PIT phases 0, 1 and
   2 produced exact 320x200 RGBI images and zero nonblack overscan pixels for
   standard, tweaked and mixed palettes. The nine runs covered 639 completed
@@ -84,7 +113,8 @@ Rebuild the template explicitly with:
 ```
 
 Rebuilding is not validation. Use `tools/validate_n1_border.py` with the locally
-built `validate_imagelock.exe`. The harness's optional `--no-debug-video` removes
+built, provenance-checked `validate_imagelock.exe`. Use `--output` with a fresh
+directory to preserve earlier measurements. The harness's optional `--no-debug-video` removes
 diagnostic I/O-marker colors from border captures; `--pixel-clock` selects the
 existing precise renderer. Neither flag modifies the MartyPC core source.
 The validation script checks all tested combinations and records failures in

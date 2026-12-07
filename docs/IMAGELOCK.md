@@ -1,94 +1,81 @@
-# Picard CGA image test
+# Mode Switch image test
 
-**Repaired release (2026-09-27):** eight-write conversion and COM/ASM/DSK
-exports are enabled. The corrected timing passes the wait-state-enabled core
-acceptance suite; the user confirmed the native MartyPC visualization was perfect.
-See the [current validation report](research/eight_write_validation.md).
+The October 20 repair targets **320x200 Mode Switch: 8 and 8 staggered** on a
+stock-speed IBM 5160/CGA configuration. The current tests use the local MartyPC
+build described in [MARTYPC_BUILD.md](MARTYPC_BUILD.md). That build includes
+explicitly recorded local emulator timing corrections; it is not an unmodified
+upstream release. Physical CGA hardware has not been validated.
 
-Double-click **`tools/launchers/run_imagelock.cmd`** in the checkout. It launches the local
-MartyPC build with its configuration and a fresh copy of the correct boot disk.
-DOS starts Picard automatically. The launcher checks that both test programs are
-actually present on drive A before opening the emulator.
+## Use
 
-The intended picture is a stationary Picard portrait. This is an image rendered with
-the core program's eight-write mode-4 converter. Each frame repeats 1,600 writes
-to the CGA color-select register while the bitmap stays in VRAM.
+Restart CGA Image Studio with `run_cga_v167.cmd`, choose **320x200 (4 Colors)
+Mode Switch**, select **8** or **8 staggered**, and convert the image again.
+Preview, quantizer, COM, ASM and DSK exports use the same measured geometry.
+Previously exported COM/DSK files retain their old timing and must be regenerated.
+After converting, click **Open in MartyPC** to boot the current result.
 
-Press Escape to return to DOS; the display also ends after about 60 seconds.
-Type `IMGLCK` to repeat Picard, or `REGLOCK` for the palette registration pattern.
-The registration pattern deliberately changes palettes by row and exercises all
-four bitmap indices, so incorrect palette boundaries cannot hide in a photograph.
-
-## Files
-
-- `files/IMGLCK.COM`: Picard executable, 57,088 bytes.
-- `files/IMGLCK.DSK`: bootable 360 KiB DOS disk, automatically runs Picard.
-- `files/IMGLCK_preview.png`: expected 320x200 output from the core converter.
-- `files/IMGLCK_source.png`: resized source image before conversion.
-- `files/IMGLCK.asm`: byte-exact NASM export with the 1,600 palette writes exposed.
-- `files/REGLOCK.COM` and `files/REGLOCK_preview.png`: registration diagnostic.
-- `files/IMGLCK.json`: input, output, disk-content and SHA256 manifest.
-
-From PowerShell in the project folder, run `.\tools\launchers\run_imagelock.cmd`.
-For a different emulator PIT phase, run `.\tools\launchers\run_imagelock.cmd 3`; phases 0 through
-3 are accepted. The script prepares a separate disk/configuration for each phase.
-
-## Core program integration
-
-In CGA Image Studio choose **320x200 (4 Colors) Mode Switch**, select **8 writes**,
-load an image and convert it. The eight-write GUI path now uses `startlock-mode4`.
-The preview, quantizer, COM, ASM and DSK exports share the same measured palette
-geometry. Existing research scripts can still explicitly use the legacy backend.
-Restart an already-open copy of the app to load the changed code.
-
-The image is ordinary CGA mode 4: 320x200, two bits per pixel, with the normal
-16 KiB even/odd VRAM banks. Beam-timed changes select different four-color
-palettes in different parts of each row. This can use the full 16-color RGBI
-set across the screen; it does not provide an independent choice of 16 colors
-at every pixel. This Picard conversion uses 14 of those colors; REGLOCK uses all 16.
-
-The measured region boundaries are x = 0, 25, 65, 113, 161, 209, 249, 289,
-and 320. Seven writes divide the visible row. The eighth occurs in horizontal
-blanking and supplies the next row's leading palette. The final row's eighth
-write and a startup operand both carry row zero's leading palette.
-
-The renderer retains the released Lake acquisition bytes and uses a new paired
-PREP/MAIN graphics handoff. Each row executes 33 NOPs and eight immediate
-MOV/OUT pairs in 304 CPU clocks; frame spacing is 79,648 CPU clocks. A brief
-PIT1 quiet window drains refresh DMA before each raster; refresh is restored to
-mode 2, divisor 19 before visible writes. Refresh therefore runs during the
-raster, but is not uninterrupted during acquisition and frame preparation.
-
-## Validation and limits
-
-The unchanged MartyPC core uses IBM 5160, normal-speed 8088, CGA, effective
-CPU waits and active raster refresh. The final acceptance suite passes 44 cases
-and 18,736 exact frames: all four PIT phases, eight entry-padding variants,
-all four bitmap indices, photo output, four full DOS boots and repeated launches.
-First and last frames, all 200 rows and row-zero palette ownership are checked.
-Twelve GUI option combinations also pass conversion and COM/ASM/DSK generation.
-The user confirmed native MartyPC visually on 2026-09-27.
-
-Physical IBM CGA hardware remains unqualified, including the brief refresh
-quiet windows. Published acquisition research does not certify this new handoff.
-Older reports remain historical and do not contribute to the current counts.
-
-## Rebuild
+For the included Picard diagnostic, first regenerate the disk:
 
 ```powershell
 .\.venv\Scripts\python.exe tools/build_imagelock.py
+.\tools\launchers\run_imagelock.cmd
 ```
 
-This uses the application's quantizer and the packaged template; no NASM is
-required. The default image is `test_images/picard_input_copy.bmp`.
-An optional image path selects a different source.
+The launcher uses the sole active `external/martypc` installation and a fresh
+runtime copy of `files/IMGLCK.DSK`. DOS automatically runs Picard. Escape returns
+to DOS; the program also stops after approximately 60 seconds of display.
+Type `IMGLCK` to repeat it or `REGLOCK` for the palette registration pattern.
 
-To reassemble the timing template as well:
+## Timing and geometry
 
-```powershell
-.\.venv\Scripts\python.exe tools/build_imagelock.py --rebuild-template
-```
+The bitmap is ordinary mode 4: packed two-bit pixels in the standard 16 KiB CGA
+banks. Seven visible palette switches divide each row; an eighth write during
+blanking supplies the next row's leading palette. This allows all 16 RGBI colors
+across the image, not an independent selection of 16 colors at each pixel.
 
-The rebuild verifies the released acquisition bytes and requires the binary to
-match the calibrated template hash. If timing instructions change, measure the
-new kernel before replacing the profile and template assets.
+Aligned/even row boundaries are **0, 33, 67, 102, 142, 177, 211, 246, 320**.
+Staggered odd rows use **0, 57, 91, 126, 166, 201, 235, 270, 320**.
+The eight-write path starts with reenigne's exact 225-byte CPU/CGA/CRTC
+normalization routine. It restores standard CRTC geometry, resumes periodic
+refresh, then enters the coarse/fine IRQ acquisition. Each frame uses the
+CPU/CGA synchronization prefix and reads CGA memory after each refresh burst.
+The later Lake interrupt startup is bypassed; the original bytes remain intact
+for N1.
+It does not rely on the computer powering on with a particular PIT/CGA phase.
+
+Aligned/even rows request five one-shot DMA refreshes, and staggered odd rows
+request four. The last refresh drains before the synchronization read. Faster
+periodic refresh (divisor 8) runs during overscan; cleanup restores divisor 18.
+Staggered PREP keeps refresh active through its bookkeeping before pausing it
+for the timed entry.
+Aligned first-write spacing is 304 CPU clocks. Staggered spacing alternates
+320/288; frame spacing is 79,648 clocks. These are measured schedules, not sums
+of nominal instruction timings. The one-write N1 template remains byte-identical,
+but its separate **Keep Border Black** timing regresses on this local core;
+see [the current N1 results](N1_BORDER.md). The eight-write gates do not
+qualify that experimental path.
+
+## Evidence and limits
+
+[The investigation and current acceptance results](research/mode4_vram_read_trial.md)
+separate exact framebuffer comparisons, real DOS boot/reentry, CPU/controller
+refresh accounting and physical hardware qualification. A successful emulator
+launch or stationary picture alone does not pass the pixel test. Earlier
+September results describe older templates and are historical.
+
+The supported local emulator configuration is Intel 8088, normal speed, IBM5160,
+CGA, CPU wait states and DMA refresh enabled, RGBI output, with title hacks and
+ROM patching disabled. Tests use GLaBIOS 0.2.6 rather than an original IBM ROM.
+Other CPUs, turbo clocks, CGA revisions and physical memory timing remain unqualified.
+
+## Rebuild
+
+`tools/build_imagelock.py` uses the application's converter and packaged template.
+NASM is only required for `--rebuild-template`, which checks the source output
+against the calibrated template hash. A changed timing kernel must be measured
+before updating the profile.
+
+Generated diagnostics remain under `files/`: `IMGLCK.COM`, `IMGLCK.DSK`,
+`IMGLCK.asm`, the source/preview/expected images, `REGLOCK.COM`, and the JSON
+manifest. These local DOS disk images and third-party resources are not routine
+GitHub publication inputs.
