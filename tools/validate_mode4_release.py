@@ -1,6 +1,6 @@
-"""Reproduce the corrected core's startup, full-image, DOS boot and reentry gates.
+"""Check Mode Switch pixels, startup phases, DOS boot and reentry on current MartyPC.
 
-Build tools/validate_imagelock.cmd once first. No emulator core modifications.
+Build tools/validate_imagelock.cmd once first; its provenance identifies local core changes.
 Results and raw captures stay under external/research; --quick omits long boots.
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ import cga_v167 as cga
 from tools.build_imagelock import registration_plan, expected_rgbi
 from tools.build_startlock import reference_include
 from tools.make_marty_disk import inject_file
+from tools.marty_build_provenance import require_current_build
 import numpy as np
 
 
@@ -34,20 +35,23 @@ def sha(path):
 def inspect_run(folder, phase, program, expected, activations, staggered=False):
     options = json.loads((folder / f"phase{phase}-cpu-options.json").read_text())
     assert options["enable_wait_states"] and options["dram_refresh_schedule_enabled_at_first_out"]
-    assert options["pit1_reload_at_first_out"] == 19
-    assert options["pit1_counting_at_first_out"] and options["pit1_retrigger_at_first_out"]
-    assert options["pit1_mode_at_first_out"] == "RateGenerator"
+    assert options["pit1_reload_at_first_out"] == 1
+    assert options["pit1_counting_at_first_out"] and not options["pit1_retrigger_at_first_out"]
+    assert options["pit1_mode_at_first_out"] == "InterruptOnTerminalCount"
     summary = json.loads((folder / f"phase{phase}-run-summary.json").read_text())
     assert summary["activations"] == activations, summary
     frames = list(csv.DictReader((folder / f"phase{phase}-frames.csv").open()))
     assert len(frames) >= 10 * activations, "No sustained visible raster"
-    assert all(int(f["mismatching_dots"]) == 0 and int(f["unequal_pixel_pairs"]) == 0 for f in frames)
+    mismatches = Counter(int(f["mismatching_dots"]) for f in frames)
+    split_pixels = Counter(int(f["unequal_pixel_pairs"]) for f in frames)
+    assert set(mismatches) == {0}, f"RGBI pixel mismatch counts: {dict(mismatches)}"
+    assert set(split_pixels) == {0}, f"Split two-dot pixel counts: {dict(split_pixels)}"
     expanded = bytes(v for v in expected.read_bytes() for _ in range(2))
     for when in ("first", "last"):
         assert (folder / f"phase{phase}-{when}-visible.bin").read_bytes() == expanded
     meta = lock.descriptor(program.read_bytes())
     firsts = {offset + 0x101: i for i, offset in enumerate(meta["palette_offsets"][::8])}
-    line_periods, frame_periods = Counter(), Counter()
+    line_periods, frame_periods, row_refreshes = Counter(), Counter(), Counter()
     previous = frame_start = None
     with (folder / f"phase{phase}.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
@@ -68,14 +72,20 @@ def inspect_run(folder, phase, program, expected, activations, staggered=False):
                 assert line == previous[0] + 1
                 period = (320 if line % 2 else 288) if staggered else 304
                 assert cycle - previous[1] == period, (line, cycle - previous[1], period)
+                assert int(row["dma0_base_count"]) == previous[3], "DMA base count changed inside raster"
+                transfers = (previous[2] - int(row["dma0_count"])) % (int(row["dma0_base_count"]) + 1)
+                required = 4 if staggered and previous[0] % 2 else 5
+                assert transfers == required, ("DMA transfers", line, transfers, required)
+                row_refreshes[transfers] += 1
                 line_periods[cycle - previous[1]] += 1
-            previous = line, cycle
+            previous = line, cycle, int(row["dma0_count"]), int(row["dma0_base_count"])
     assert set(line_periods) == ({288, 320} if staggered else {304}), line_periods
     assert set(frame_periods) == {79648}, frame_periods
     return {"case": folder.name, "phase": phase, "program_sha256": sha(program),
             "expected_sha256": sha(expected), "cpu_options": options, **summary,
             "mismatching_dots": 0, "first_and_last_frames_match": True,
             "row_periods": dict(line_periods), "frame_periods": dict(frame_periods),
+            "row_dma_transfers": dict(row_refreshes),
             "frame_log_sha256": sha(folder / f"phase{phase}-frames.csv")}
 
 
@@ -84,14 +94,22 @@ def main():
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--staggered", action="store_true")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--pit-phases", type=int, nargs="+", choices=range(12),
+                        default=list(range(12)), help="PIT startup offsets in master-clock ticks")
+    parser.add_argument("--cga-phases", type=int, nargs="+", choices=range(16),
+                        default=[0], help="CGA startup offsets in master-clock ticks")
+    parser.add_argument("--clocking-mode", choices=("dynamic", "cycle"), default="dynamic")
     parser.add_argument("--directory", type=Path, default=ROOT / "external/research/mode4-release")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    args.pit_phases = list(dict.fromkeys(args.pit_phases))
+    args.cga_phases = list(dict.fromkeys(args.cga_phases))
     if args.staggered and args.directory == ROOT / "external/research/mode4-release":
         args.directory = ROOT / "external/research/staggered-release"
     work = args.directory.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    exe = ROOT / "external/research/imagelock-validation/target/release/validate_imagelock.exe"
-    assert exe.is_file(), "Build tools/validate_imagelock.cmd first"
+    exe = require_current_build()
     nasm = os.environ.get("NASM") or shutil.which("nasm") or str(Path.home() / "AppData/Local/bin/NASM/nasm.exe")
     reference_dir = ROOT / "external/research/startlock-build"
     reference_dir.mkdir(parents=True, exist_ok=True)
@@ -145,8 +163,8 @@ def main():
     jobs = []
     for entry in ([0, 13] if args.quick else [0, 1, 2, 3, 7, 13, 31, 127]):
         program = variant(f"registration-e{entry}", registration, entry)
-        jobs.extend((program, program, expected, phase, 16_000_000, 1) for phase in range(4))
-    jobs.extend((photo, photo, photo_expected, phase, 16_000_000, 1) for phase in range(4))
+        jobs.extend((program, program, expected, phase, 45_000_000, 1) for phase in args.pit_phases)
+    jobs.extend((photo, photo, photo_expected, phase, 45_000_000, 1) for phase in args.pit_phases)
     if not args.quick:
         for name, frames, repeats in (("boot", 3600, 1), ("reentry", 12, 5)):
             program = variant(name, photo.read_bytes(), frames=frames)
@@ -154,33 +172,65 @@ def main():
             inject_file(disk, ("@ECHO OFF\r\n" + "TEST\r\n" * repeats).encode(), "AUTOEXEC.BAT")
             disk_path = work / f"{name}.DSK"
             disk_path.write_bytes(disk)
-            jobs.extend((disk_path, program, photo_expected, phase, 400_000_000, repeats) for phase in range(4))
+            jobs.extend((disk_path, program, photo_expected, phase, 400_000_000, repeats)
+                        for phase in args.pit_phases)
+    jobs = [(*job, cga_phase) for job in jobs for cga_phase in args.cga_phases]
 
     def run(job):
-        input_path, program, expected_path, phase, cycles, activations = job
-        folder = work / f"{input_path.stem}-p{phase}"
+        input_path, program, expected_path, phase, cycles, activations, cga_phase = job
+        folder = work / f"{input_path.stem}-p{phase}-c{cga_phase}"
         folder.mkdir(exist_ok=True)
         ip = lock.descriptor(program.read_bytes())["first_out_ip"]
-        result = subprocess.run([str(exe), str(ROOT), str(input_path), str(phase), str(cycles),
-                                 str(folder), f"{ip:X}", str(expected_path)], cwd=ROOT,
-                                capture_output=True, text=True, timeout=600)
-        (folder / "run.log").write_text(result.stdout + result.stderr)
-        assert result.returncode == 0, result.stderr
-        record = inspect_run(folder, phase, program, expected_path, activations, staggered=args.staggered)
-        print(f"PASS {folder.name}: {record['visible_frames']} exact frames", flush=True)
+        command = [str(exe), str(ROOT), str(input_path), str(phase), str(cycles),
+                   str(folder), f"{ip:X}", str(expected_path),
+                   "--clocking-mode", args.clocking_mode, "--cga-phase", str(cga_phase),
+                   "--no-debug-video", "--refresh-burst"]
+        (folder / "command.json").write_text(json.dumps(command, indent=2) + "\n")
+        try:
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                    env={**os.environ, "CGA_LOAD_SEGMENT": "1000",
+                                         "CGA_ENTRY_DELAY_CYCLES": "0"})
+            (folder / "run.log").write_text(result.stdout + result.stderr)
+            assert result.returncode == 0, f"Validator exited {result.returncode}: {result.stderr}"
+            clock = json.loads((folder / f"phase{phase}-clock-options.json").read_text())
+            assert clock["pit_phase"] == phase and clock["cga_phase"] == cga_phase
+            assert clock["clocking_mode"] == args.clocking_mode and not clock["randomized"]
+            record = inspect_run(folder, phase, program, expected_path, activations, staggered=args.staggered)
+            record.update(status="passed", cga_phase=cga_phase, clock_options=clock)
+            print(f"PASS {folder.name}: {record['visible_frames']} exact frames", flush=True)
+        except (AssertionError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            # Retain a failing report and continue independent cases. Successful
+            # process termination is not successful raster validation.
+            record = {"case": folder.name, "phase": phase, "cga_phase": cga_phase,
+                      "status": "failed", "error": str(error), "program_sha256": sha(program),
+                      "expected_sha256": sha(expected_path)}
+            frames_path = folder / f"phase{phase}-frames.csv"
+            if frames_path.exists():
+                with frames_path.open(newline="") as stream:
+                    frames = list(csv.DictReader(stream))
+                record["visible_frames"] = len(frames)
+                record["mismatching_dot_counts"] = dict(Counter(f["mismatching_dots"] for f in frames))
+            print(f"FAIL {folder.name}: {error}", flush=True)
+        (folder / "result.json").write_text(json.dumps(record, indent=2) + "\n")
         return record
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         records = list(pool.map(run, jobs))
-    report = {"status": "passed", "scope": "Unmodified MartyPC core; native UI and hardware are separate checks",
+    passed = all(record["status"] == "passed" for record in records)
+    report = {"status": "passed" if passed else "failed",
+              "scope": "Recorded local MartyPC core, including listed timing corrections; native UI and hardware are separate checks",
+              "clocking_mode": args.clocking_mode, "pit_phases": args.pit_phases,
+              "cga_phases": args.cga_phases,
+              "build_provenance": json.loads(exe.with_suffix(".build.json").read_text()),
               "template_sha256": sha(ROOT / "assets/mode4_lock" / ("staggered/template.bin" if args.staggered else "template.bin")),
               "source_sha256": sha(ROOT / "tools/imagelock.asm"),
               "validator_sha256": sha(exe), "bounds": lock.BOUNDS,
               "row_bounds": lock._STAGGERED_PROFILE["row_bounds"] if args.staggered else [lock.BOUNDS],
-              "cases": records, "visible_frames": sum(r["visible_frames"] for r in records)}
+              "cases": records, "visible_frames": sum(r.get("visible_frames", 0) for r in records)}
     (work / "validation.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(f"Passed {len(records)} cases / {report['visible_frames']} exact frames")
+    print(f"{sum(r['status'] == 'passed' for r in records)}/{len(records)} cases passed; report: {work / 'validation.json'}")
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

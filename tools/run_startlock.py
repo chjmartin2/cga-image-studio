@@ -67,7 +67,7 @@ def main():
     print(f'STARTLCK: phase {args.phase}; fresh runtime disk {runtime}',flush=True)
     print(f'Verified STARTLCK.COM on drive A; disk SHA256 {hashlib.sha256(image_bytes).hexdigest()}',flush=True)
     if not args.prepare_only:
-        result=subprocess.run([str(exe),'--configfile',str(config_path)],cwd=install)
+        result=subprocess.run([str(exe),'--config_file',str(config_path)],cwd=install)
         raise SystemExit(result.returncode)
 
 

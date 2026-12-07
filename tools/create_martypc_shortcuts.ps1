@@ -17,7 +17,7 @@ try {
         $martyLinkPath = Join-Path $martyFolder 'MartyPC Latest.lnk'
         $martyLink = $martyShell.CreateShortcut($martyLinkPath)
         $martyLink.TargetPath = $martyExecutable
-        $martyLink.Arguments = '--configfile "' + $martyConfig + '"'
+        $martyLink.Arguments = '--config_file "' + $martyConfig + '"'
         $martyLink.WorkingDirectory = $martyInstall
         $martyLink.IconLocation = $martyExecutable + ',0'
         $martyLink.Description = 'MartyPC 0.5.0 - local CGA build with its configuration and ROMs'

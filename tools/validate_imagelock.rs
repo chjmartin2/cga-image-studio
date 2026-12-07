@@ -1,14 +1,16 @@
-//! Executes the unmodified MartyPC core for a full mode-4 palette stream.
+//! Executes the recorded local MartyPC core for a full mode-4 palette stream.
 //! OUT observations are instruction boundaries, not exact I/O latch clocks.
 //! Arguments: workspace COM-or-DSK phase cycles output-directory first-OUT-IP
 //!            [expected-320x200-RGBI-index-file]. IP is hexadecimal.
 //! For a COM, omitted IP or "auto" reads its descriptor's first visible OUT.
+//! --clocking-mode dynamic|cycle selects the real CGA renderer, not a postprocessor.
+//! --cga-phase 0..15 selects the CGA startup phase (default 0).
 use std::{path::PathBuf, fs, io::{Write,BufWriter}};
 use marty_common::types::joystick::ControllerLayout;
 use marty_core::{coreconfig::CoreConfig, cpu_common::{Cpu,CpuOption,Register16,Register8,TraceMode},
  cpu_validator::ValidatorType, machine::{MachineBuilder,MachineRomManifest,MachineRomEntry,ExecutionControl,ExecutionState},
  machine_config::{MachineConfiguration,VideoCardConfig,FloppyControllerConfig,FloppyDriveConfig},
- machine_types::{MachineType,OnHaltBehavior,FdcType,FloppyDriveType}, device_traits::videocard::VideoType};
+ machine_types::{MachineType,OnHaltBehavior,FdcType,FloppyDriveType}, device_traits::videocard::{VideoType,ClockingMode}};
 struct Config;
 fn image_kernel_offsets(bytes: &[u8])->Option<(u32,u32)> {
  if bytes.get(0xE00..0xE08)? != b"IMGLK001" {return None;}
@@ -46,6 +48,14 @@ fn main() {
  let root=PathBuf::from(args.get(1).expect("workspace argument"));
  let input=root.join(args.get(2).expect("COM or DSK path"));
  let phase:u32=args.get(3).map(|s|s.parse().unwrap()).unwrap_or(0);
+ assert!(phase<12,"PIT startup phase must be 0..11; phases are never silently masked");
+ let option=|name:&str| args.iter().position(|a|a==name).map(|i|
+  args.get(i+1).unwrap_or_else(||panic!("{name} requires a value")).as_str());
+ let cga_phase:u32=option("--cga-phase").map(|s|s.parse().expect("--cga-phase must be 0..15")).unwrap_or(0);
+ assert!(cga_phase<16,"CGA startup phase must be 0..15; phases are never silently masked");
+ let clocking=option("--clocking-mode").unwrap_or(if args.iter().any(|a|a=="--pixel-clock") {"cycle"} else {"dynamic"});
+ assert!(clocking=="cycle" || clocking=="dynamic","--clocking-mode must be dynamic or cycle");
+ assert!(!args.iter().any(|a|a=="--pixel-clock") || clocking=="cycle","--pixel-clock conflicts with dynamic clocking");
  let max_cycles:u64=args.get(4).map(|s|s.parse().unwrap()).unwrap_or(30_000_000);
  let output_dir=root.join(args.get(5).map(|s|s.as_str()).unwrap_or("external/research/imagelock-validation/waitstates-on")); fs::create_dir_all(&output_dir).unwrap();
  let disk=input.extension().unwrap().to_string_lossy().eq_ignore_ascii_case("dsk");
@@ -59,6 +69,13 @@ fn main() {
  // This explicit mode is separate from the strict acquired-raster checks.
  let static_mode6=args.iter().any(|p|p=="--static-mode6");
  assert!(!static_mode6 || kernel.is_none(),"Static validation cannot bypass an acquired kernel's checks");
+ // New mode-4 templates declare nine NOPs and use one-shot refresh bursts.
+ // A disk has no directly accessible descriptor; the caller declares its policy.
+ let burst_refresh=args.iter().any(|p|p=="--refresh-burst") || (!disk && {
+  let bytes=fs::read(&input).unwrap();
+  kernel.is_some() && bytes.get(0xE16..0xE18)==Some(&[9,0])
+ });
+ assert!(!static_mode6 || !burst_refresh,"Static mode cannot use the burst refresh checks");
  let expected=args.get(7).filter(|p|!p.starts_with("--")).map(|p|fs::read(root.join(p)).expect("expected RGBI index file"));
  if let Some(ref pixels)=expected {assert_eq!(pixels.len(),320*200,"Expected one RGBI index byte per 320x200 pixel");assert!(pixels.iter().all(|p|*p<16),"Expected RGBI indices 0..15");}
  let mut mc=MachineConfiguration::default();
@@ -73,15 +90,17 @@ fn main() {
  if args.iter().any(|p|p=="--no-debug-video") {
   machine.bus_mut().primary_video_mut().unwrap().set_debug_draw_state(false);
  }
- if args.iter().any(|p|p=="--pixel-clock") {
-  machine.bus_mut().primary_video_mut().unwrap().set_clocking_mode(
-   marty_core::device_traits::videocard::ClockingMode::Cycle);
- }
+ // Set the adapter itself, before startup. There is no clock-mode getter in
+ // the video trait; the metadata records the API selection.
+ machine.bus_mut().primary_video_mut().unwrap().set_clocking_mode(
+  if clocking=="cycle" {ClockingMode::Cycle} else {ClockingMode::Dynamic});
  // MachineBuilder leaves this false; the desktop frontend explicitly enables it.
  // Without this, device waits AND effective DMA refresh steals are suppressed.
  machine.cpu_mut().set_option(CpuOption::EnableWaitStates(true));
  assert!(machine.cpu().get_option(CpuOption::EnableWaitStates(false)),"CPU wait states must match the desktop configuration");
- machine.pit_adjust(phase & 3);
+ machine.initialize_clock_phases(phase,false,cga_phase,false);
+ fs::write(output_dir.join(format!("phase{phase}-clock-options.json")),
+  format!("{{\"clocking_mode\":\"{clocking}\",\"pit_phase\":{phase},\"cga_phase\":{cga_phase},\"randomized\":false,\"startup_api\":\"initialize_clock_phases\"}}\n")).unwrap();
  let mut ec=ExecutionControl::new(); ec.set_state(ExecutionState::Running);
  if disk {machine.fdc().as_mut().unwrap().load_image_from(0,fs::read(&input).unwrap(),Some(&input),true).unwrap();}
  else {
@@ -96,7 +115,7 @@ fn main() {
  }
  let out=output_dir.join(format!("phase{}.csv",phase));
  let mut wr=BufWriter::new(fs::File::create(out).unwrap());
- writeln!(wr,"cpu_cycle,cs,ip,port,value,beam_x_before,beam_y_before,beam_x_after,beam_y_after,frame,scanline,cpu_cycle_before,kernel_active").unwrap();
+ writeln!(wr,"cpu_cycle,cs,ip,port,value,beam_x_before,beam_y_before,beam_x_after,beam_y_after,frame,scanline,cpu_cycle_before,kernel_active,dma0_address,dma0_count,dma0_base_count").unwrap();
  let beginning=machine.cpu_cycles(); let mut writes=0u64; let mut samples=0u64; let mut last_frame=0; let mut active=false; let mut frames_saved=0u64; let mut recorded_cpu_options=false; let mut activations=0u64;
  let mut static_pending=false;
  let mut fw=BufWriter::new(fs::File::create(output_dir.join(format!("phase{phase}-frames.csv"))).unwrap());
@@ -113,7 +132,14 @@ fn main() {
    if static_mode6 && dx==0x3D9 && relative_ip==active_ip {static_pending=true;}
    let vc=machine.bus().primary_video().unwrap(); let after=vc.beam_pos().unwrap();
    if dx==0x3D9 && relative_ip==active_ip && vc.is_in_graphics_mode() && !active {active=true;last_frame=vc.frame_count();recorded_cpu_options=false;activations+=1;}
-   writeln!(wr,"{},{cs:04X},{relative_ip:04X},{dx:04X},{value:02X},{},{},{},{},{},{},{cycle_before},{}",machine.cpu_cycles(),before.0,before.1,after.0,after.1,vc.frame_count(),vc.scanline(),u8::from(active)).unwrap();
+   let (frame,scanline)=(vc.frame_count(),vc.scanline());
+   let dma=machine.dma_state(); let ch=&dma.dma_channel_state[0];
+   if burst_refresh && active {
+    assert_eq!(dma.enabled,"true","Refresh DMA controller must be enabled");
+    assert_eq!(ch.masked,"false","Refresh DMA channel must be unmasked");
+    assert_eq!(ch.auto_init,"true","Refresh DMA must auto-initialize");
+   }
+   writeln!(wr,"{},{cs:04X},{relative_ip:04X},{dx:04X},{value:02X},{},{},{},{},{frame},{scanline},{cycle_before},{},{},{},{}",machine.cpu_cycles(),before.0,before.1,after.0,after.1,u8::from(active),ch.current_address_reg,ch.current_word_count_reg,ch.base_word_count_reg).unwrap();
    writes+=1;
   }
   samples+=1;
@@ -134,9 +160,15 @@ fn main() {
     // clean=false reads presentation state without clearing flags or clocking PIT.
     (reload,current,counting,pit.does_channel_retrigger(1),pit.get_string_state(false).c1_channel_mode.to_string())
    };
-   if static_mode6 {assert_eq!(pit1_reload,18,"Static mode must preserve GLaBIOS refresh divisor");}
-   else {assert_eq!(pit1_reload,19,"PIT1 refresh divisor must be restored before visible output");}
-   assert!(pit1_counting && pit1_retrigger && pit1_mode=="RateGenerator","PIT1 must be actively counting in mode 2 before visible output");
+   if burst_refresh {
+    assert_eq!(pit1_reload,1,"Burst refresh must use one-shot count 1");
+    assert!(pit1_counting && !pit1_retrigger && pit1_mode=="InterruptOnTerminalCount",
+      "Burst refresh must use PIT1 mode 0 without periodic retrigger");
+   } else {
+    if static_mode6 {assert_eq!(pit1_reload,18,"Static mode must preserve GLaBIOS refresh divisor");}
+    else {assert_eq!(pit1_reload,19,"PIT1 refresh divisor must be restored before visible output");}
+    assert!(pit1_counting && pit1_retrigger && pit1_mode=="RateGenerator","PIT1 must be actively counting in mode 2 before visible output");
+   }
    let raster_end=kernel.map(|(_,end)|end.to_string()).unwrap_or("null".into());
    fs::write(output_dir.join(format!("phase{phase}-cpu-options.json")),format!("{{\"enable_wait_states\":{waits},\"dram_refresh_schedule_enabled_at_first_out\":{refresh},\"pit1_reload_at_first_out\":{pit1_reload},\"pit1_current_at_first_out\":{pit1_current},\"pit1_counting_at_first_out\":{pit1_counting},\"pit1_retrigger_at_first_out\":{pit1_retrigger},\"pit1_mode_at_first_out\":\"{pit1_mode}\",\"first_out_cpu_cycle\":{},\"first_visible_out_ip\":{active_ip},\"raster_end_ip\":{raster_end}}}\n",machine.cpu_cycles())).unwrap();
    recorded_cpu_options=true;

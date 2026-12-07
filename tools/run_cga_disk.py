@@ -83,7 +83,7 @@ def main():
     if not args.prepare_only:
         install = ROOT/"external/martypc/install"
         executable = ROOT/"external/martypc/target/release/martypc.exe"
-        result = subprocess.run([str(executable), "--configfile", str(result["config"])], cwd=install)
+        result = subprocess.run([str(executable), "--config_file", str(result["config"])], cwd=install)
         raise SystemExit(result.returncode)
 
 

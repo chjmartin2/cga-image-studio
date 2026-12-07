@@ -52,7 +52,7 @@ def main():
     print("IBM 5160 / CGA; turbo off; refresh and wait states on.", flush=True)
     print(f"Boot disk SHA256: {hashlib.sha256(image).hexdigest()}", flush=True)
     if not args.prepare_only:
-        result = subprocess.run([str(exe), "--configfile", str(config_path)], cwd=install)
+        result = subprocess.run([str(exe), "--config_file", str(config_path)], cwd=install)
         raise SystemExit(result.returncode)
 
 

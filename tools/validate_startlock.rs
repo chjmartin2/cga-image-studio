@@ -35,6 +35,7 @@ fn main() {
  let root=PathBuf::from(args.get(1).expect("workspace argument"));
  let input=root.join(args.get(2).expect("COM or DSK path"));
  let phase:u32=args.get(3).map(|s|s.parse().unwrap()).unwrap_or(0);
+ assert!(phase<12,"PIT startup phase must be 0..11; phases are never silently masked");
  let max_cycles:u64=args.get(4).map(|s|s.parse().unwrap()).unwrap_or(30_000_000);
  let output_dir=root.join(args.get(5).map(|s|s.as_str()).unwrap_or("external/research/startlock-validation/waitstates-on")); fs::create_dir_all(&output_dir).unwrap();
  let disk=input.extension().unwrap().to_string_lossy().eq_ignore_ascii_case("dsk");
@@ -49,7 +50,7 @@ fn main() {
  // Match the desktop frontend: MachineBuilder alone leaves wait states off.
  machine.cpu_mut().set_option(CpuOption::EnableWaitStates(true));
  assert!(machine.cpu().get_option(CpuOption::EnableWaitStates(false)),"CPU wait states must match the desktop configuration");
- machine.pit_adjust(phase & 3);
+ machine.initialize_clock_phases(phase,false,0,false);
  let mut ec=ExecutionControl::new(); ec.set_state(ExecutionState::Running);
  if disk {machine.fdc().as_mut().unwrap().load_image_from(0,fs::read(&input).unwrap(),Some(&input),true).unwrap();}
  else {

@@ -9,9 +9,12 @@ import hashlib
 import json
 import argparse
 import subprocess
+import sys
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.marty_build_provenance import require_current_build
 
 
 def main():
@@ -19,7 +22,7 @@ def main():
     parser.add_argument('--during-search', action='store_true')
     args = parser.parse_args()
     source = ROOT / 'external/research' / ('multicolor-search-gui' if args.during_search else 'multicolor-gui')
-    exe = ROOT / 'external/research/imagelock-validation/target/release/validate_imagelock.exe'
+    exe = require_current_build()
     cases = sorted(source.glob('*.com'))
     cases = [p for p in cases if '.rebuilt.' not in p.name]
     assert len(cases) == (2 if args.during_search else 6)

@@ -32,8 +32,8 @@ def build():
         image_ticks=2227, line_cpu_cycles=304, frame_cpu_cycles=79648,
         preroll_lines=8, visible_lines=200, image_palette_writes_per_row=1,
         black_border_writes_per_row=1, physical_hardware_validated=False,
-        status='Experimental edge timing: see the recorded renderer/phase limitations',
-        direct_load_exact_pixel_clock_phases=[0,1,2], exact_default_renderer=False,
+        status='Experimental: exact edge timing fails on the current locally corrected MartyPC core',
+        direct_load_exact_pixel_clock_phases=[], exact_default_renderer=False,
         exact_dos_reentry=False,
         validation='docs/N1_BORDER.md')
     (work/'profile.json').write_text(json.dumps(profile, indent=2)+'\n')

@@ -9,6 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.validate_mode4_release import inspect_run
+from tools.marty_build_provenance import require_current_build
 import cga_mode4_lock as lock
 
 
@@ -17,7 +18,7 @@ def main():
     parser.add_argument("--staggered", action="store_true")
     args = parser.parse_args()
     work = ROOT / "external/research" / ("staggered-gui" if args.staggered else "mode4-gui")
-    exe = ROOT / "external/research/imagelock-validation/target/release/validate_imagelock.exe"
+    exe = require_current_build()
     nasm = Path.home() / "AppData/Local/bin/NASM/nasm.exe"
     cases = json.loads((work / "gui-results.json").read_text())
 
@@ -32,7 +33,7 @@ def main():
         folder.mkdir(exist_ok=True)
         expected = work / f"{name}.bin"
         ip = lock.descriptor(program.read_bytes())["first_out_ip"]
-        result = subprocess.run([str(exe), str(ROOT), str(program), str(phase), "16000000",
+        result = subprocess.run([str(exe), str(ROOT), str(program), str(phase), "45000000",
                                  str(folder), f"{ip:X}", str(expected)], capture_output=True, text=True, timeout=600)
         (folder / "run.log").write_text(result.stdout + result.stderr)
         assert result.returncode == 0, result.stderr

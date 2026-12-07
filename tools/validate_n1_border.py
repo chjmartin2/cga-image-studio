@@ -1,5 +1,6 @@
-"""Measure the exported N=1 border program in the unchanged MartyPC core."""
+"""Measure the exported N=1 border program in the provenance-checked local core."""
 from pathlib import Path
+import argparse
 import csv
 import json
 import subprocess
@@ -12,12 +13,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import cga_n1_border as border
 import cga_v167 as cga
+from tools.marty_build_provenance import require_current_build
 
 
 def run():
-    output = ROOT/'artifacts/border-validation/acceptance'
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT/'artifacts/border-validation/acceptance',
+                        help='Directory for fixtures and measurements; use a fresh path to preserve earlier evidence')
+    parser.add_argument('--record-known-failures', action='store_true')
+    options = parser.parse_args()
+    output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    harness=ROOT/'external/research/imagelock-validation/target/release/validate_imagelock.exe'
+    harness=require_current_build()
     records=[]
     for kind in ('standard', 'tweaked', 'mixed'):
         registers=bytes(value for y in range(200) for value in (
@@ -62,7 +69,7 @@ def run():
                     Image.fromarray(rgb).save(folder/'border.png')
     failures=[r for r in records if not r['frames'] or r['image_mismatches']!=[0]
               or r['last_frame_nonblack_border_dots']]
-    if failures and '--record-known-failures' not in sys.argv:
+    if failures and not options.record_known_failures:
         raise SystemExit(f'{len(failures)} of {len(records)} border cases failed exact qualification; see report.json')
     return records
 

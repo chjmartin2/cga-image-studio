@@ -1,4 +1,5 @@
 @echo off
+rem Deprecated name retained for compatibility; uses canonical upstream MartyPC.
 setlocal
 for %%I in ("%~dp0..\..") do set "CGA_STUDIO_ROOT=%%~fI"
 pushd "%CGA_STUDIO_ROOT%"

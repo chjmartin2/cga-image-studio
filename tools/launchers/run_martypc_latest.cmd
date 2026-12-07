@@ -13,7 +13,7 @@ if not exist "%MARTY_INSTALL%\martypc-cga.toml" (
 )
 pushd "%MARTY_INSTALL%"
 if errorlevel 1 exit /b 1
-"%MARTY_EXE%" --configfile "%MARTY_INSTALL%\martypc-cga.toml" %*
+"%MARTY_EXE%" --config_file "%MARTY_INSTALL%\martypc-cga.toml" %*
 set "MARTY_EXIT=%ERRORLEVEL%"
 popd
 exit /b %MARTY_EXIT%

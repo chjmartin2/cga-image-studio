@@ -62,7 +62,7 @@ int 21h
     log=run/'probe.log';started=time.monotonic()
     with log.open('wb') as output:
         proc=subprocess.Popen([str(ROOT/'external/martypc/target/release/martypc.exe'),
-                               '--configfile',str(config),'--nosound'],cwd=run,
+                               '--config_file',str(config),'--no_sound'],cwd=run,
                               stdout=output,stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),
                               env={**os.environ,'RUST_LOG':'info'})

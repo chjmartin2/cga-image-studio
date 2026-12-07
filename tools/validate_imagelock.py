@@ -74,11 +74,12 @@ def summarize(base, phase, start, end, writes_per_line, expected):
     cpu_options = json.loads(options_path.read_text(encoding="utf-8"))
     if cpu_options.get("enable_wait_states") is not True or cpu_options.get("dram_refresh_schedule_enabled_at_first_out") is not True:
         raise ValueError(f"{options_path}: active CPU waits and DRAM refresh are required")
-    if (cpu_options.get("pit1_reload_at_first_out") != 19
+    burst = cpu_options.get("pit1_mode_at_first_out") == "InterruptOnTerminalCount"
+    if (cpu_options.get("pit1_reload_at_first_out") != (1 if burst else 19)
             or cpu_options.get("pit1_counting_at_first_out") is not True
-            or cpu_options.get("pit1_retrigger_at_first_out") is not True
-            or cpu_options.get("pit1_mode_at_first_out") != "RateGenerator"):
-        raise ValueError(f"{options_path}: PIT1 must be counting in mode 2 with reload 19")
+            or cpu_options.get("pit1_retrigger_at_first_out") is not (not burst)
+            or cpu_options.get("pit1_mode_at_first_out") != ("InterruptOnTerminalCount" if burst else "RateGenerator")):
+        raise ValueError(f"{options_path}: PIT1 must use count-1 one-shot bursts or periodic mode 2/count 19")
     start = start if start is not None else cpu_options.get("first_visible_out_ip")
     end = end if end is not None else cpu_options.get("raster_end_ip")
     if start is None or end is None:
@@ -196,7 +197,7 @@ def main():
     if expected is not None and (len(expected) != 64000 or any(value > 15 for value in expected)):
         parser.error("Expected image must contain 64,000 RGBI index bytes (0..15)")
     result = {
-        "scope": "Unmodified MartyPC core; IBM 5160, CGA, non-turbo 8088, DRAM refresh, GLaBIOS 0.2.6. OUT coordinates are instruction boundaries; visible pixels independently come from the completed RGBI framebuffer. This is emulator evidence, not physical hardware validation.",
+        "scope": "Recorded local MartyPC core; IBM 5160, CGA, non-turbo 8088, DRAM refresh, GLaBIOS 0.2.6. OUT coordinates are instruction boundaries; visible pixels independently come from the completed RGBI framebuffer. This is emulator evidence, not physical hardware validation.",
         "kernel_start_ip": f"{args.kernel_start:04X}" if args.kernel_start is not None else "from per-phase metadata",
         "kernel_end_ip_exclusive": f"{args.kernel_end:04X}" if args.kernel_end is not None else "from per-phase metadata",
         "writes_per_line": args.writes_per_line,
